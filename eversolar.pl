@@ -1069,14 +1069,13 @@ while (42) {
             $combined_daykwh = $combined_daykwh + $data[ $DATA_BYTES{'E_TODAY'} ] / 100;
 
             if ( $inverters{$inverter}{"daily_retrieved"} == 0 ) {
-                pmu_log( "Severity 3, select min(e_total) as mins from daily where timestamp  >=   date('now', '-1 year') and serial_number = "
+                pmu_log( "Severity 3, select min(e_total) as mins from daily where timestamp >= date('now', '-365 day') and serial_number = "
                       . $inverters{$inverter}{"serial"} );
 
                 my $stmt =
-                  "select min(e_total) as mins from daily where timestamp  >=   date('now', '-365 day') and serial_number = '"
-                  . $inverters{$inverter}{"serial"} . "'";
+                  "select min(e_total) as mins from daily where timestamp  >=   date('now', '-365 day') and serial_number = ?";
                 my $sth = $dbh->prepare($stmt);
-                my $rv  = $sth->execute() or die $DBI::errstr;
+                my $rv  = $sth->execute($inverters{$inverter}{"serial"}) or die $DBI::errstr;
                 if ( $rv < 0 ) {
                      print $DBI::errstr;
                 }
@@ -1117,7 +1116,7 @@ while (42) {
             if ( $config->database_log ) {
 
                 # store in db
-                $dbh->do( "
+                my $sth_inv = $dbh->prepare_cached("
                 INSERT INTO inverter
                     (serial_number,
                      timestamp,
@@ -1135,25 +1134,31 @@ while (42) {
                      hours_up,
                      op_mode,
                      temp)
-                VALUES
-                    ('" . $inverters{$inverter}{"serial"} . "',
-                     '" . $inverters{$inverter}{"data"}{"timestamp"} . "',
-                     '" . $inverters{$inverter}{"data"}{"pac"} . "',
-                     '" . $inverters{$inverter}{"data"}{"e_today"} . "',
-                     '" . $inverters{$inverter}{"data"}{"e_total"} . "',
-                     '" . $inverters{$inverter}{"data"}{"vpv"} . "',
-                     '" . $inverters{$inverter}{"data"}{"vpv2"} . "',
-                     '" . $inverters{$inverter}{"data"}{"ipv"} . "',
-                     '" . $inverters{$inverter}{"data"}{"ipv2"} . "',
-                     '" . $inverters{$inverter}{"data"}{"vac"} . "',
-                     '" . $inverters{$inverter}{"data"}{"iac"} . "',
-                     '" . $inverters{$inverter}{"data"}{"frequency"} . "',
-                     '" . $inverters{$inverter}{"data"}{"impedance"} . "',
-                     '" . $inverters{$inverter}{"data"}{"hours_up"} . "',
-                     '" . $inverters{$inverter}{"data"}{"op_mode"} . "',
-                     '" . $inverters{$inverter}{"data"}{"temp"} . "'
-                    )
-            " );
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ");
+                if ( !defined $sth_inv ) {
+                    pmu_log("Severity 1, failed to prepare inverter data insert for " . $inverters{$inverter}{"serial"} . ": " . $dbh->errstr);
+                }
+                else {
+                    $sth_inv->execute(
+                        $inverters{$inverter}{"serial"},
+                        $inverters{$inverter}{"data"}{"timestamp"},
+                        $inverters{$inverter}{"data"}{"pac"},
+                        $inverters{$inverter}{"data"}{"e_today"},
+                        $inverters{$inverter}{"data"}{"e_total"},
+                        $inverters{$inverter}{"data"}{"vpv"},
+                        $inverters{$inverter}{"data"}{"vpv2"},
+                        $inverters{$inverter}{"data"}{"ipv"},
+                        $inverters{$inverter}{"data"}{"ipv2"},
+                        $inverters{$inverter}{"data"}{"vac"},
+                        $inverters{$inverter}{"data"}{"iac"},
+                        $inverters{$inverter}{"data"}{"frequency"},
+                        $inverters{$inverter}{"data"}{"impedance"},
+                        $inverters{$inverter}{"data"}{"hours_up"},
+                        $inverters{$inverter}{"data"}{"op_mode"},
+                        $inverters{$inverter}{"data"}{"temp"}
+                    ) or pmu_log("Severity 1, failed to insert inverter data for " . $inverters{$inverter}{"serial"} . ": " . $sth_inv->errstr);
+                }
             }
 
             if ( $data[ $DATA_BYTES{'PAC'} ] > $inverters{$inverter}{"max"}{"pac"}{"watts"} ) {
@@ -1645,7 +1650,7 @@ while (42) {
             # Store daily entry end of the day
             if ( $hour == 22 && $min == 58 && $inverters{$inverter}{"daily_stored"} == 0 ) {
                 # store a daily entry
-                $dbh->do( "
+                my $sth_daily = $dbh->prepare("
                     INSERT INTO daily
                         (serial_number,
                          timestamp,
@@ -1653,17 +1658,23 @@ while (42) {
                          e_total,
                          pmax_today,
                          pmax_time)
-                VALUES
-                    ('" . $inverters{$inverter}{"serial"} . "',
-                     '" . $inverters{$inverter}{"data"}{"timestamp"} . "',
-                     '" . $inverters{$inverter}{"data"}{"e_today"} . "',
-                     '" . $inverters{$inverter}{"data"}{"e_total"} . "',
-                     '" . $inverters{$inverter}{"max"}{"pac"}{"watts"} . "',
-                     '" . $inverters{$inverter}{"max"}{"pac"}{"timestamp"} . "'
-                    )" );
-                
-                $inverters{$inverter}{"daily_stored"} = 1;
-                pmu_log("Severity 3, daily stored because end of day");
+                    VALUES (?, ?, ?, ?, ?, ?)
+                ");
+                if ( !defined $sth_daily ) {
+                    pmu_log("Severity 1, failed to prepare daily entry: " . $dbh->errstr);
+                } elsif ( $sth_daily->execute(
+                    $inverters{$inverter}{"serial"},
+                    $inverters{$inverter}{"data"}{"timestamp"},
+                    $inverters{$inverter}{"data"}{"e_today"},
+                    $inverters{$inverter}{"data"}{"e_total"},
+                    $inverters{$inverter}{"max"}{"pac"}{"watts"},
+                    $inverters{$inverter}{"max"}{"pac"}{"timestamp"}
+                ) ) {
+                    $inverters{$inverter}{"daily_stored"} = 1;
+                    pmu_log("Severity 3, daily stored because end of day");
+                } else {
+                    pmu_log("Severity 1, failed to store daily entry: " . $sth_daily->errstr);
+                }
             }
             
             if ( $hour == 1 && $min == 1 ) {
@@ -1690,7 +1701,7 @@ while (42) {
                 pmu_log( "Severity 1, " . $inverters{$inverter}{"serial"} . " lost contact with inverter, forgetting inverter" );
 
                 # store a daily entry
-                $stmt = "
+                my $sth_daily_timeout = $dbh->prepare("
                     INSERT INTO daily
                         (serial_number,
                          timestamp,
@@ -1698,19 +1709,22 @@ while (42) {
                          e_total,
                          pmax_today,
                          pmax_time)
-                VALUES
-                    ('" . $inverters{$inverter}{"serial"} . "',
-                     '" . $inverters{$inverter}{"data"}{"timestamp"} . "',
-                     '" . $inverters{$inverter}{"data"}{"e_today"} . "',
-                     '" . $inverters{$inverter}{"data"}{"e_total"} . "',
-                     '" . $inverters{$inverter}{"max"}{"pac"}{"watts"} . "',
-                     '" . $inverters{$inverter}{"max"}{"pac"}{"timestamp"} . "'
-                    )";
-                
-                $dbh->do( $stmt );
-                    
-                pmu_log("Severity 4, daily store insert statement: $stmt");
-                pmu_log("Severity 2, daily stored because inverter removed");
+                    VALUES (?, ?, ?, ?, ?, ?)
+                ");
+                if ( !defined $sth_daily_timeout ) {
+                    pmu_log("Severity 1, failed to prepare daily entry for removed inverter " . $inverters{$inverter}{"serial"} . ": " . $dbh->errstr);
+                } elsif ( $sth_daily_timeout->execute(
+                    $inverters{$inverter}{"serial"},
+                    $inverters{$inverter}{"data"}{"timestamp"},
+                    $inverters{$inverter}{"data"}{"e_today"},
+                    $inverters{$inverter}{"data"}{"e_total"},
+                    $inverters{$inverter}{"max"}{"pac"}{"watts"},
+                    $inverters{$inverter}{"max"}{"pac"}{"timestamp"}
+                ) ) {
+                    pmu_log("Severity 2, daily stored because inverter removed");
+                } else {
+                    pmu_log("Severity 1, failed to store daily entry for removed inverter " . $inverters{$inverter}{"serial"} . ": " . $sth_daily_timeout->errstr);
+                }
 
                 # forget about the inverter
                 delete $inverters{$inverter};
